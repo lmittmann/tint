@@ -17,7 +17,7 @@ Create a new logger with a custom TRACE level:
 	const LevelTrace = slog.LevelDebug - 4
 
 	w := os.Stderr
-	logger := slog.New(tint.NewHandler(w, &tint.Options{
+	logger := slog.New(tint.NewTextHandler(w, &tint.Options{
 		Level: LevelTrace,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.LevelKey && len(groups) == 0 {
@@ -34,7 +34,7 @@ Create a new logger that doesn't write the time:
 
 	w := os.Stderr
 	logger := slog.New(
-		tint.NewHandler(w, &tint.Options{
+		tint.NewTextHandler(w, &tint.Options{
 			ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 				if a.Key == slog.TimeKey && len(groups) == 0 {
 					return slog.Attr{}
@@ -48,7 +48,7 @@ Create a new logger that writes all errors in red:
 
 	w := os.Stderr
 	logger := slog.New(
-		tint.NewHandler(w, &tint.Options{
+		tint.NewTextHandler(w, &tint.Options{
 			ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 				if a.Value.Kind() == slog.KindAny {
 					if _, ok := a.Value.Any().(error); ok {
@@ -68,7 +68,7 @@ e.g., the [go-isatty] package:
 
 	w := os.Stderr
 	logger := slog.New(
-		tint.NewHandler(w, &tint.Options{
+		tint.NewTextHandler(w, &tint.Options{
 			NoColor: !isatty.IsTerminal(w.Fd()),
 		}),
 	)
@@ -79,7 +79,7 @@ Color support on Windows can be added by using e.g., the [go-colorable] package:
 
 	w := os.Stderr
 	logger := slog.New(
-		tint.NewHandler(colorable.NewColorable(w), nil),
+		tint.NewTextHandler(colorable.NewColorable(w), nil),
 	)
 
 [zerolog.ConsoleWriter]: https://pkg.go.dev/github.com/rs/zerolog#ConsoleWriter
@@ -119,6 +119,8 @@ const (
 
 	defaultLevel      = slog.LevelInfo
 	defaultTimeFormat = time.StampMilli
+
+	noColor int16 = -1
 )
 
 // Options for a slog.Handler that writes tinted logs. A zero Options consists
@@ -152,9 +154,9 @@ func (o *Options) setDefaults() {
 	}
 }
 
-// NewHandler creates a [slog.Handler] that writes tinted logs to Writer w,
+// NewTextHandler creates a [slog.Handler] that writes tinted logs to Writer w,
 // using the default options. If opts is nil, the default options are used.
-func NewHandler(w io.Writer, opts *Options) slog.Handler {
+func NewTextHandler(w io.Writer, opts *Options) slog.Handler {
 	if opts == nil {
 		opts = &Options{}
 	}
@@ -165,6 +167,16 @@ func NewHandler(w io.Writer, opts *Options) slog.Handler {
 		w:    w,
 		opts: *opts,
 	}
+}
+
+// NewHandler creates a [slog.Handler] that writes tinted logs to Writer w,
+// using the default options. If opts is nil, the default options are used.
+//
+// Deprecated: Use [NewTextHandler] instead.
+//
+//go:fix inline
+func NewHandler(w io.Writer, opts *Options) slog.Handler {
+	return NewTextHandler(w, opts)
 }
 
 // handler implements a [slog.Handler].
@@ -204,12 +216,12 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	// write time
 	if !r.Time.IsZero() {
 		if rep == nil {
-			h.appendTintTime(buf, r.Time, -1)
+			h.appendTintTime(buf, r.Time, noColor)
 			buf.WriteByte(' ')
 		} else {
 			val := r.Time.Round(0) // strip monotonic to match Attr behavior
 			if a := rep(nil /* groups */, slog.Time(slog.TimeKey, val)); a.Key != "" {
-				val, color := h.resolve(a.Value)
+				val, color := h.resolve(a.Value, noColor)
 				if val.Kind() == slog.KindTime {
 					h.appendTintTime(buf, val.Time(), color)
 				} else {
@@ -222,10 +234,10 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 
 	// write level
 	if rep == nil {
-		h.appendTintLevel(buf, r.Level, -1)
+		h.appendTintLevel(buf, r.Level, noColor)
 		buf.WriteByte(' ')
 	} else if a := rep(nil /* groups */, slog.Any(slog.LevelKey, r.Level)); a.Key != "" {
-		val, color := h.resolve(a.Value)
+		val, color := h.resolve(a.Value, noColor)
 		if val.Kind() == slog.KindAny {
 			if lvlVal, ok := val.Any().(slog.Level); ok {
 				h.appendTintLevel(buf, lvlVal, color)
@@ -259,7 +271,7 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 				}
 				buf.WriteByte(' ')
 			} else if a := rep(nil /* groups */, slog.Any(slog.SourceKey, src)); a.Key != "" {
-				val, color := h.resolve(a.Value)
+				val, color := h.resolve(a.Value, noColor)
 				h.appendTintValue(buf, val, false, color, true)
 				buf.WriteByte(' ')
 			}
@@ -271,7 +283,7 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 		buf.WriteString(r.Message)
 		buf.WriteByte(' ')
 	} else if a := rep(nil /* groups */, slog.String(slog.MessageKey, r.Message)); a.Key != "" {
-		val, color := h.resolve(a.Value)
+		val, color := h.resolve(a.Value, noColor)
 		h.appendTintValue(buf, val, false, color, false)
 		buf.WriteByte(' ')
 	}
@@ -283,7 +295,7 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 
 	// write attributes
 	r.Attrs(func(attr slog.Attr) bool {
-		h.appendAttr(buf, attr, h.groupPrefix, h.groups)
+		h.appendAttr(buf, attr, h.groupPrefix, h.groups, noColor)
 		return true
 	})
 
@@ -311,7 +323,7 @@ func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 	// write attributes to buffer
 	for _, attr := range attrs {
-		h.appendAttr(buf, attr, h.groupPrefix, h.groups)
+		h.appendAttr(buf, attr, h.groupPrefix, h.groups, noColor)
 	}
 	h2.attrsPrefix = h.attrsPrefix + string(*buf)
 	return h2
@@ -391,25 +403,20 @@ func appendSource(buf *buffer, src *slog.Source) {
 	*buf = strconv.AppendInt(*buf, int64(src.Line), 10)
 }
 
-func (h *handler) resolve(val slog.Value) (resolvedVal slog.Value, color int16) {
+func (h *handler) resolve(val slog.Value, inheritedColor int16) (resolvedVal slog.Value, color int16) {
 	if !h.opts.NoColor && val.Kind() == slog.KindLogValuer {
 		if tintVal, ok := val.Any().(tintValue); ok {
 			return tintVal.Value.Resolve(), int16(tintVal.Color)
 		}
 	}
-	return val.Resolve(), -1
+	return val.Resolve(), inheritedColor
 }
 
-func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, groups []string) {
-	var color int16 // -1 if no color
-	attr.Value, color = h.resolve(attr.Value)
+func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, groups []string, color int16) {
+	attr.Value, color = h.resolve(attr.Value, color)
 	if rep := h.opts.ReplaceAttr; rep != nil && attr.Value.Kind() != slog.KindGroup {
 		attr = rep(groups, attr)
-		var colorRep int16
-		attr.Value, colorRep = h.resolve(attr.Value)
-		if colorRep >= 0 {
-			color = colorRep
-		}
+		attr.Value, color = h.resolve(attr.Value, color)
 	}
 
 	if attr.Equal(slog.Attr{}) {
@@ -422,7 +429,7 @@ func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, g
 			groups = append(groups, attr.Key)
 		}
 		for _, groupAttr := range attr.Value.Group() {
-			h.appendAttr(buf, groupAttr, groupsPrefix, groups)
+			h.appendAttr(buf, groupAttr, groupsPrefix, groups, color)
 		}
 		return
 	}
@@ -497,9 +504,34 @@ func (h *handler) appendValue(buf *buffer, v slog.Value, quote bool) {
 		case *slog.Source:
 			appendSource(buf, cv)
 		default:
+			if bs, ok := byteSlice(cv); ok {
+				if quote {
+					*buf = strconv.AppendQuote(*buf, string(bs))
+				} else {
+					buf.Write(bs)
+				}
+				break
+			}
 			appendString(buf, fmt.Sprintf("%+v", cv), quote, !h.opts.NoColor)
 		}
 	}
+}
+
+// byteSlice returns its argument as a []byte if the argument's
+// underlying type is []byte, along with a second return value of true.
+// Otherwise it returns nil, false.
+//
+// Copied from log/slog/text_handler.go.
+func byteSlice(a any) ([]byte, bool) {
+	if bs, ok := a.([]byte); ok {
+		return bs, true
+	}
+	// Like Printf's %s, we allow both the slice type and the byte element type to be named.
+	t := reflect.TypeOf(a)
+	if t != nil && t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
+		return reflect.ValueOf(a).Bytes(), true
+	}
+	return nil, false
 }
 
 func (h *handler) appendTintValue(buf *buffer, val slog.Value, quote bool, color int16, faint bool) {

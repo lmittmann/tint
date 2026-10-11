@@ -3,6 +3,7 @@ package tint_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -19,7 +20,7 @@ import (
 
 func Example() {
 	w := os.Stderr
-	logger := slog.New(tint.NewHandler(w, &tint.Options{
+	logger := slog.New(tint.NewTextHandler(w, &tint.Options{
 		Level:      slog.LevelDebug,
 		TimeFormat: time.Kitchen,
 	}))
@@ -33,7 +34,7 @@ func Example() {
 // Create a new logger that writes all errors in red:
 func Example_redErrors() {
 	w := os.Stderr
-	logger := slog.New(tint.NewHandler(w, &tint.Options{
+	logger := slog.New(tint.NewTextHandler(w, &tint.Options{
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if a.Value.Kind() == slog.KindAny {
 				if _, ok := a.Value.Any().(error); ok {
@@ -52,7 +53,7 @@ func Example_traceLevel() {
 	const LevelTrace = slog.LevelDebug - 4
 
 	w := os.Stderr
-	logger := slog.New(tint.NewHandler(w, &tint.Options{
+	logger := slog.New(tint.NewTextHandler(w, &tint.Options{
 		Level: LevelTrace,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.LevelKey && len(groups) == 0 {
@@ -132,7 +133,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", "key", "val")
 			},
-			Want: `Nov 10 23:00:00.000 INF tint/handler_test.go:133 test key=val`,
+			Want: `Nov 10 23:00:00.000 INF tint/handler_test.go:134 test key=val`,
 		},
 		{
 			Opts: &tint.Options{
@@ -409,7 +410,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m \033[2;92mtint/handler_test.go:410\033[0m test",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m \033[2;92mtint/handler_test.go:411\033[0m test",
 		},
 		{
 			Opts: &tint.Options{
@@ -539,7 +540,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test")
 			},
-			Want: `Nov 10 23:00:00.000 INF tint/handler_test.go:540 test`,
+			Want: `Nov 10 23:00:00.000 INF tint/handler_test.go:541 test`,
 		},
 		{ // https://github.com/lmittmann/tint/issues/44
 			F: func(l *slog.Logger) {
@@ -647,7 +648,21 @@ var (
 			F: func(l *slog.Logger) {
 				l.Debug("test")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[95mDBG\033[0m \033[2mtint/handler_test.go:648\033[0m test",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[95mDBG\033[0m \033[2mtint/handler_test.go:649\033[0m test",
+		},
+		{ // https://github.com/lmittmann/tint/pull/103
+			Opts: &tint.Options{NoColor: true},
+			F: func(l *slog.Logger) {
+				l.Info("test", "key", json.RawMessage(`{"k":"v"}`))
+			},
+			Want: `Nov 10 23:00:00.000 INF test key="{\"k\":\"v\"}"`,
+		},
+		{ // https://github.com/lmittmann/tint/pull/111
+			Opts: &tint.Options{NoColor: false},
+			F: func(l *slog.Logger) {
+				l.Info("test", tint.Attr(10, slog.Group("test", slog.String("key", "val"), tint.Err(errors.New("fail")))))
+			},
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2;92mtest.key=\033[22mval\033[0m \033[2;91mtest.err=\033[22mfail\033[0m",
 		},
 	}
 )
@@ -663,7 +678,7 @@ func TestHandler(t *testing.T) {
 			if test.Opts == nil {
 				test.Opts = &tint.Options{NoColor: true}
 			}
-			l := slog.New(tint.NewHandler(&buf, test.Opts))
+			l := slog.New(tint.NewTextHandler(&buf, test.Opts))
 			test.F(l)
 
 			got, foundNewline := strings.CutSuffix(buf.String(), "\n")
@@ -708,6 +723,70 @@ func replace(new slog.Value, keys ...string) func([]string, slog.Attr) slog.Attr
 	}
 }
 
+func TestHandler_Consistency(t *testing.T) {
+	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
+		t.Skip(`run: TZ="" go test -tags=faketime`)
+	}
+
+	// named byte slice and element types
+	type namedByteSlice []byte
+	type namedByte byte
+
+	tests := []any{
+		"val",
+		123,
+		123.456,
+		true,
+		false,
+		nil,
+		time.Now(),
+		time.Now().In(time.UTC),
+		time.Duration(123456789 * time.Second),
+		errors.New("error"),
+		tint.Err(errors.New("error")),
+		[]string{"a", "b", "c"},
+		map[string]int{"a": 1, "b": 2, "c": 3},
+		[]byte{0xc0, 0xfe},
+		[]byte("hello"),
+		[]byte{},
+		[]byte(nil),
+		namedByteSlice("hello"),
+		[]namedByte("hello"),
+		json.RawMessage(`{"k":"v"}`),
+	}
+
+	// drop all attributes except "key"
+	rep := func(groups []string, a slog.Attr) slog.Attr {
+		if a.Key != "key" {
+			return slog.Attr{}
+		}
+		return a
+	}
+
+	for i, test := range tests {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			// log with tint.Handler
+			var tintBuf bytes.Buffer
+			tintLogger := slog.New(tint.NewTextHandler(&tintBuf, &tint.Options{
+				NoColor:     true,
+				ReplaceAttr: rep,
+			}))
+			tintLogger.Info("test", "key", test)
+
+			// log with slog.TextHandler
+			var textBuf bytes.Buffer
+			textLogger := slog.New(slog.NewTextHandler(&textBuf, &slog.HandlerOptions{
+				ReplaceAttr: rep,
+			}))
+			textLogger.Info("test", "key", test)
+
+			if textBuf.String() != tintBuf.String() {
+				t.Fatalf("(-want +got)\n- %s\n+ %s", textBuf.String(), tintBuf.String())
+			}
+		})
+	}
+}
+
 func TestReplaceAttr(t *testing.T) {
 	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
 		t.Skip(`run: TZ="" go test -tags=faketime`)
@@ -741,7 +820,7 @@ func TestReplaceAttr(t *testing.T) {
 			slogLogger.Log(context.TODO(), slog.LevelInfo, "", test...)
 
 			tintRecord := make([]replaceAttrParams, 0)
-			tintLogger := slog.New(tint.NewHandler(io.Discard, &tint.Options{
+			tintLogger := slog.New(tint.NewTextHandler(io.Discard, &tint.Options{
 				ReplaceAttr: replaceAttrRecorder(&tintRecord),
 			}))
 			tintLogger.Log(context.TODO(), slog.LevelInfo, "", test...)
@@ -793,7 +872,7 @@ func TestClonedHandlersSynchronizeWriter(t *testing.T) {
 		logger.Info("test")
 	}
 
-	logger := slog.New(tint.NewHandler(&bytes.Buffer{}, &tint.Options{}))
+	logger := slog.New(tint.NewTextHandler(&bytes.Buffer{}, &tint.Options{}))
 
 	// start and wait for two goroutines
 	var wg sync.WaitGroup
@@ -813,7 +892,7 @@ func BenchmarkLogAttrs(b *testing.B) {
 		Name string
 		H    slog.Handler
 	}{
-		{"tint", tint.NewHandler(io.Discard, nil)},
+		{"tint", tint.NewTextHandler(io.Discard, nil)},
 		{"text", slog.NewTextHandler(io.Discard, nil)},
 		{"json", slog.NewJSONHandler(io.Discard, nil)},
 		{"discard", new(discarder)},
