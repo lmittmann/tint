@@ -1,3 +1,4 @@
+
 /*
 Package tint implements a zero-dependency [slog.Handler] that writes tinted
 (colorized) logs. The output format is inspired by the [zerolog.ConsoleWriter]
@@ -196,7 +197,7 @@ func (h *handler) clone() *handler {
 	return &handler{
 		attrsPrefix: h.attrsPrefix,
 		groupPrefix: h.groupPrefix,
-		groups:      h.groups,
+		groups:      slices.Clip(h.groups),
 		mu:          h.mu, // mutex shared among all clones of this handler
 		w:           h.w,
 		opts:        h.opts,
@@ -295,8 +296,9 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	}
 
 	// write attributes
+	groups := slices.Clip(h.groups)
 	r.Attrs(func(attr slog.Attr) bool {
-		h.appendAttr(buf, attr, h.groupPrefix, h.groups, noColor)
+		h.appendAttr(buf, attr, h.groupPrefix, groups, noColor)
 		return true
 	})
 
@@ -323,8 +325,9 @@ func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	defer buf.Free()
 
 	// write attributes to buffer
+	groups := slices.Clip(h.groups)
 	for _, attr := range attrs {
-		h.appendAttr(buf, attr, h.groupPrefix, h.groups, noColor)
+		h.appendAttr(buf, attr, h.groupPrefix, groups, noColor)
 	}
 	h2.attrsPrefix = h.attrsPrefix + string(*buf)
 	return h2
@@ -336,7 +339,7 @@ func (h *handler) WithGroup(name string) slog.Handler {
 	}
 	h2 := h.clone()
 	h2.groupPrefix += name + "."
-	h2.groups = slices.Clip(append(h2.groups, name))
+	h2.groups = append(h2.groups, name)
 	return h2
 }
 
@@ -415,7 +418,8 @@ func (h *handler) resolve(val slog.Value, inheritedColor int16) (resolvedVal slo
 
 func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, groups []string, color int16) {
 	attr.Value, color = h.resolve(attr.Value, color)
-	if rep := h.opts.ReplaceAttr; rep != nil && attr.Value.Kind() != slog.KindGroup {
+	rep := h.opts.ReplaceAttr
+	if rep != nil && attr.Value.Kind() != slog.KindGroup {
 		attr = rep(groups, attr)
 		attr.Value, color = h.resolve(attr.Value, color)
 	}
@@ -427,7 +431,9 @@ func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, g
 	if attr.Value.Kind() == slog.KindGroup {
 		if attr.Key != "" {
 			groupsPrefix += attr.Key + "."
-			groups = append(groups, attr.Key)
+			if rep != nil {
+				groups = append(groups, attr.Key)
+			}
 		}
 		for _, groupAttr := range attr.Value.Group() {
 			h.appendAttr(buf, groupAttr, groupsPrefix, groups, color)
