@@ -692,6 +692,31 @@ var (
 	}
 )
 
+func TestNewTextHandlerDoesNotChangeOptions(t *testing.T) {
+	opts := tint.Options{NoColor: true}
+	var buf bytes.Buffer
+	handler := tint.NewTextHandler(&buf, &opts)
+	if opts.Level != nil {
+		t.Errorf("caller Level = %v, want nil", opts.Level)
+	}
+	if opts.TimeFormat != "" {
+		t.Errorf("caller TimeFormat = %q, want empty", opts.TimeFormat)
+	}
+
+	ctx := context.Background()
+	if handler.Enabled(ctx, slog.LevelDebug) || !handler.Enabled(ctx, slog.LevelInfo) {
+		t.Error("default level should enable info and suppress debug")
+	}
+	record := slog.NewRecord(faketime, slog.LevelInfo, "ready", 0)
+	if err := handler.Handle(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Nov 10 23:00:00.000 INF ready\n"
+	if got := buf.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
 func TestHandler(t *testing.T) {
 	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
 		t.Skip(`run: TZ="" go test -tags=faketime`)
