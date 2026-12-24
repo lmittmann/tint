@@ -692,6 +692,19 @@ var (
 	}
 )
 
+func TestTimeAttributeYearWidth(t *testing.T) {
+	for _, year := range []int{-1, 9999, 10000} {
+		var buf bytes.Buffer
+		logger := slog.New(tint.NewTextHandler(&buf, &tint.Options{NoColor: true}))
+		when := time.Date(year, 1, 2, 3, 4, 5, 123456789, time.UTC)
+		logger.Info("event", slog.Time("when", when))
+		want := "when=" + when.Format("2006-01-02T15:04:05.000Z07:00") + "\n"
+		if !strings.HasSuffix(buf.String(), want) {
+			t.Errorf("got %q, want suffix %q", buf.String(), want)
+		}
+	}
+}
+
 func TestHandler(t *testing.T) {
 	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
 		t.Skip(`run: TZ="" go test -tags=faketime`)

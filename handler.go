@@ -561,6 +561,10 @@ func appendRFC3339Millis(b []byte, t time.Time) []byte {
 	n := len(b)
 	t = t.Truncate(time.Millisecond).Add(time.Millisecond / 10)
 	b = t.AppendFormat(b, time.RFC3339Nano)
+	if b[n+4] != '-' {
+		// A signed or extended year shifts the fractional seconds.
+		return t.AppendFormat(b[:n], "2006-01-02T15:04:05.000Z07:00")
+	}
 	b = append(b[:n+prefixLen], b[n+prefixLen+1:]...) // drop the 4th digit
 	return b
 }
