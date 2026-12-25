@@ -599,11 +599,23 @@ func appendString(buf *buffer, s string, quote, color bool) {
 
 	quote = quote && needsQuoting(s)
 	switch {
-	case color && quote:
-		s = strconv.Quote(s)
-		s = strings.ReplaceAll(s, `\x1b`, string(ansiEsc))
-		buf.WriteString(s)
-	case !color && quote:
+	case color && quote && strings.IndexByte(s, ansiEsc) >= 0:
+		buf.WriteByte('"')
+		for {
+			part, rest, found := strings.Cut(s, string(ansiEsc))
+			if len(part) > 0 {
+				n := len(*buf)
+				*buf = strconv.AppendQuote(*buf, part)
+				*buf = append((*buf)[:n], (*buf)[n+1:len(*buf)-1]...)
+			}
+			if !found {
+				break
+			}
+			buf.WriteByte(ansiEsc)
+			s = rest
+		}
+		buf.WriteByte('"')
+	case quote:
 		*buf = strconv.AppendQuote(*buf, s)
 	default:
 		buf.WriteString(s)
