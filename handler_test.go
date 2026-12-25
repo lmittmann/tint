@@ -689,6 +689,34 @@ var (
 			},
 			Want: `Nov 10 23:00:00.000 INF test key="before\xffafter"`,
 		},
+		{ // https://github.com/lmittmann/tint/issues/122
+			Opts: &tint.Options{NoColor: false},
+			F: func(l *slog.Logger) {
+				l.Info("test", "key", `clear \x1b[2J`)
+			},
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mkey=\033[0m" + `"clear \\x1b[2J"`,
+		},
+		{
+			Opts: &tint.Options{NoColor: false},
+			F: func(l *slog.Logger) {
+				l.Info("test", `k \x1b[2J`, "val")
+			},
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2m" + `"k \\x1b[2J"=` + "\033[0mval",
+		},
+		{
+			Opts: &tint.Options{NoColor: false},
+			F: func(l *slog.Logger) {
+				l.Info("test", "key", "\033[92mclear \\x1b[2J\033[0m")
+			},
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mkey=\033[0m\"\033[92mclear \\\\x1b[2J\033[0m\"",
+		},
+		{
+			Opts: &tint.Options{NoColor: false},
+			F: func(l *slog.Logger) {
+				l.Info("test", "key", "\033\033 \"\\x1b\"\xff\033")
+			},
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mkey=\033[0m\"\033\033 \\\"\\\\x1b\\\"\\xff\033\"",
+		},
 	}
 )
 
