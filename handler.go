@@ -427,7 +427,9 @@ func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, g
 	if attr.Value.Kind() == slog.KindGroup {
 		if attr.Key != "" {
 			groupsPrefix += attr.Key + "."
-			groups = append(groups, attr.Key)
+			if h.opts.ReplaceAttr != nil {
+				groups = append(groups, attr.Key)
+			}
 		}
 		for _, groupAttr := range attr.Value.Group() {
 			h.appendAttr(buf, groupAttr, groupsPrefix, groups, color)
