@@ -499,6 +499,7 @@ func (h *handler) appendValue(buf *buffer, v slog.Value, quote bool) {
 		case encoding.TextMarshaler:
 			data, err := cv.MarshalText()
 			if err != nil {
+				appendString(buf, fmt.Sprintf("!ERROR:%v", err), quote, !h.opts.NoColor)
 				break
 			}
 			appendString(buf, string(data), quote, !h.opts.NoColor)

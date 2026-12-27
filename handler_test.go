@@ -776,6 +776,14 @@ func replace(new slog.Value, keys ...string) func([]string, slog.Attr) slog.Attr
 	}
 }
 
+// errTextMarshaler is an [encoding.TextMarshaler] that always fails, returning
+// partial data along with the error.
+type errTextMarshaler struct{}
+
+func (errTextMarshaler) MarshalText() ([]byte, error) {
+	return []byte("partial"), errors.New("marshal failed")
+}
+
 func TestHandler_Consistency(t *testing.T) {
 	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
 		t.Skip(`run: TZ="" go test -tags=faketime`)
@@ -806,6 +814,7 @@ func TestHandler_Consistency(t *testing.T) {
 		namedByteSlice("hello"),
 		[]namedByte("hello"),
 		json.RawMessage(`{"k":"v"}`),
+		errTextMarshaler{},
 	}
 
 	// drop all attributes except "key"
