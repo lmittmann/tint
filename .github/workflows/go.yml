@@ -31,4 +31,4 @@ jobs:
         with:
           go-version-file: go.mod
       - name: test
-        run: TZ="" go test ./... -race -tags=faketime
+        run: go test ./... -race

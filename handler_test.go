@@ -721,17 +721,13 @@ var (
 )
 
 func TestHandler(t *testing.T) {
-	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
-		t.Skip(`run: TZ="" go test -tags=faketime`)
-	}
-
 	for i, test := range handlerTests {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			var buf bytes.Buffer
 			if test.Opts == nil {
 				test.Opts = &tint.Options{NoColor: true}
 			}
-			l := slog.New(tint.NewTextHandler(&buf, test.Opts))
+			l := slog.New(timeFaker{tint.NewTextHandler(&buf, test.Opts)})
 			test.F(l)
 
 			got, foundNewline := strings.CutSuffix(buf.String(), "\n")
@@ -785,10 +781,6 @@ func (errTextMarshaler) MarshalText() ([]byte, error) {
 }
 
 func TestHandler_Consistency(t *testing.T) {
-	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
-		t.Skip(`run: TZ="" go test -tags=faketime`)
-	}
-
 	// named byte slice and element types
 	type namedByteSlice []byte
 	type namedByte byte
@@ -850,10 +842,6 @@ func TestHandler_Consistency(t *testing.T) {
 }
 
 func TestReplaceAttr(t *testing.T) {
-	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
-		t.Skip(`run: TZ="" go test -tags=faketime`)
-	}
-
 	tests := [][]any{
 		{},
 		{"key", "val"},
@@ -876,15 +864,15 @@ func TestReplaceAttr(t *testing.T) {
 	for i, test := range tests {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			slogRecord := make([]replaceAttrParams, 0)
-			slogLogger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+			slogLogger := slog.New(timeFaker{slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
 				ReplaceAttr: replaceAttrRecorder(&slogRecord),
-			}))
+			})})
 			slogLogger.Log(context.TODO(), slog.LevelInfo, "", test...)
 
 			tintRecord := make([]replaceAttrParams, 0)
-			tintLogger := slog.New(tint.NewTextHandler(io.Discard, &tint.Options{
+			tintLogger := slog.New(timeFaker{tint.NewTextHandler(io.Discard, &tint.Options{
 				ReplaceAttr: replaceAttrRecorder(&tintRecord),
-			}))
+			})})
 			tintLogger.Log(context.TODO(), slog.LevelInfo, "", test...)
 
 			if !slices.EqualFunc(slogRecord, tintRecord, func(a, b replaceAttrParams) bool {
@@ -897,13 +885,9 @@ func TestReplaceAttr(t *testing.T) {
 }
 
 func TestAttr(t *testing.T) {
-	if now := time.Now(); !faketime.Equal(now) || now.Location().String() != "UTC" {
-		t.Skip(`run: TZ="" go test -tags=faketime`)
-	}
-
 	t.Run("text", func(t *testing.T) {
 		var buf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&buf, nil))
+		logger := slog.New(timeFaker{slog.NewTextHandler(&buf, nil)})
 		logger.Info("test", tint.Attr(10, slog.String("key", "val")))
 
 		want := `time=2009-11-10T23:00:00.000Z level=INFO msg=test key=val`
@@ -914,7 +898,7 @@ func TestAttr(t *testing.T) {
 
 	t.Run("json", func(t *testing.T) {
 		var buf bytes.Buffer
-		logger := slog.New(slog.NewJSONHandler(&buf, nil))
+		logger := slog.New(timeFaker{slog.NewJSONHandler(&buf, nil)})
 		logger.Info("test", tint.Attr(10, slog.String("key", "val")))
 
 		want := `{"time":"2009-11-10T23:00:00Z","level":"INFO","msg":"test","key":"val"}`
@@ -1088,10 +1072,21 @@ func BenchmarkLogAttrs(b *testing.B) {
 // discarder is a slog.Handler that discards all records.
 type discarder struct{}
 
-func (*discarder) Enabled(context.Context, slog.Level) bool   { return true }
-func (*discarder) Handle(context.Context, slog.Record) error  { return nil }
-func (d *discarder) WithAttrs(attrs []slog.Attr) slog.Handler { return d }
-func (d *discarder) WithGroup(name string) slog.Handler       { return d }
+func (*discarder) Enabled(context.Context, slog.Level) bool  { return true }
+func (*discarder) Handle(context.Context, slog.Record) error { return nil }
+func (d *discarder) WithAttrs([]slog.Attr) slog.Handler      { return d }
+func (d *discarder) WithGroup(string) slog.Handler           { return d }
+
+// timeFaker is a slog.Handler that sets the time of all records to faketime.
+type timeFaker struct{ slog.Handler }
+
+func (f timeFaker) Handle(ctx context.Context, r slog.Record) error {
+	r.Time = faketime
+	return f.Handler.Handle(ctx, r)
+}
+
+func (f timeFaker) WithAttrs(as []slog.Attr) slog.Handler { return timeFaker{f.Handler.WithAttrs(as)} }
+func (f timeFaker) WithGroup(name string) slog.Handler    { return timeFaker{f.Handler.WithGroup(name)} }
 
 var (
 	testMessage  = "Test logging, but use a somewhat realistic message length."
