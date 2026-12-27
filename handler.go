@@ -355,15 +355,6 @@ func (h *handler) appendTintTime(buf *buffer, t time.Time, color int16) {
 }
 
 func (h *handler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
-	str := func(base string, val slog.Level) []byte {
-		if val == 0 {
-			return []byte(base)
-		} else if val > 0 {
-			return strconv.AppendInt(append([]byte(base), '+'), int64(val), 10)
-		}
-		return strconv.AppendInt([]byte(base), int64(val), 10)
-	}
-
 	if !h.opts.NoColor {
 		if color >= 0 {
 			appendAnsi(buf, uint8(color), false)
@@ -380,15 +371,26 @@ func (h *handler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
 		}
 	}
 
+	var delta slog.Level
 	switch {
 	case level < slog.LevelInfo:
-		buf.Write(str("DBG", level-slog.LevelDebug))
+		buf.WriteString("DBG")
+		delta = level - slog.LevelDebug
 	case level < slog.LevelWarn:
-		buf.Write(str("INF", level-slog.LevelInfo))
+		buf.WriteString("INF")
+		delta = level - slog.LevelInfo
 	case level < slog.LevelError:
-		buf.Write(str("WRN", level-slog.LevelWarn))
+		buf.WriteString("WRN")
+		delta = level - slog.LevelWarn
 	default:
-		buf.Write(str("ERR", level-slog.LevelError))
+		buf.WriteString("ERR")
+		delta = level - slog.LevelError
+	}
+	if delta > 0 {
+		buf.WriteByte('+')
+	}
+	if delta != 0 {
+		*buf = strconv.AppendInt(*buf, int64(delta), 10)
 	}
 
 	if !h.opts.NoColor && (color >= 0 || level >= slog.LevelInfo) {
