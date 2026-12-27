@@ -321,10 +321,11 @@ func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	defer buf.Free()
 
 	// write attributes to buffer
+	buf.WriteString(h.attrsPrefix)
 	for _, attr := range attrs {
 		h.appendAttr(buf, attr, h.groupPrefix, h.groups, noColor)
 	}
-	h2.attrsPrefix = h.attrsPrefix + string(*buf)
+	h2.attrsPrefix = string(*buf)
 	return h2
 }
 
