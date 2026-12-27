@@ -256,22 +256,20 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 		fs := runtime.CallersFrames([]uintptr{r.PC})
 		f, _ := fs.Next()
 		if f.File != "" {
-			src := &slog.Source{
-				Function: f.Function,
-				File:     f.File,
-				Line:     f.Line,
-			}
-
 			if rep == nil {
 				if h.opts.NoColor {
-					appendSource(buf, src)
+					appendSource(buf, f.File, f.Line)
 				} else {
 					buf.WriteString(ansiFaint)
-					appendSource(buf, src)
+					appendSource(buf, f.File, f.Line)
 					buf.WriteString(ansiReset)
 				}
 				buf.WriteByte(' ')
-			} else if a := rep(nil /* groups */, slog.Any(slog.SourceKey, src)); a.Key != "" {
+			} else if a := rep(nil /* groups */, slog.Any(slog.SourceKey, &slog.Source{
+				Function: f.Function,
+				File:     f.File,
+				Line:     f.Line,
+			})); a.Key != "" {
 				val, color := h.resolve(a.Value, noColor)
 				h.appendTintValue(buf, val, false, color, true)
 				buf.WriteByte(' ')
@@ -323,10 +321,11 @@ func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	defer buf.Free()
 
 	// write attributes to buffer
+	buf.WriteString(h.attrsPrefix)
 	for _, attr := range attrs {
 		h.appendAttr(buf, attr, h.groupPrefix, h.groups, noColor)
 	}
-	h2.attrsPrefix = h.attrsPrefix + string(*buf)
+	h2.attrsPrefix = string(*buf)
 	return h2
 }
 
@@ -336,7 +335,9 @@ func (h *handler) WithGroup(name string) slog.Handler {
 	}
 	h2 := h.clone()
 	h2.groupPrefix += name + "."
-	h2.groups = slices.Clip(append(h2.groups, name))
+	if h.opts.ReplaceAttr != nil {
+		h2.groups = slices.Clip(append(h2.groups, name))
+	}
 	return h2
 }
 
@@ -355,15 +356,6 @@ func (h *handler) appendTintTime(buf *buffer, t time.Time, color int16) {
 }
 
 func (h *handler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
-	str := func(base string, val slog.Level) []byte {
-		if val == 0 {
-			return []byte(base)
-		} else if val > 0 {
-			return strconv.AppendInt(append([]byte(base), '+'), int64(val), 10)
-		}
-		return strconv.AppendInt([]byte(base), int64(val), 10)
-	}
-
 	if !h.opts.NoColor {
 		if color >= 0 {
 			appendAnsi(buf, uint8(color), false)
@@ -380,15 +372,26 @@ func (h *handler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
 		}
 	}
 
+	var delta slog.Level
 	switch {
 	case level < slog.LevelInfo:
-		buf.Write(str("DBG", level-slog.LevelDebug))
+		buf.WriteString("DBG")
+		delta = level - slog.LevelDebug
 	case level < slog.LevelWarn:
-		buf.Write(str("INF", level-slog.LevelInfo))
+		buf.WriteString("INF")
+		delta = level - slog.LevelInfo
 	case level < slog.LevelError:
-		buf.Write(str("WRN", level-slog.LevelWarn))
+		buf.WriteString("WRN")
+		delta = level - slog.LevelWarn
 	default:
-		buf.Write(str("ERR", level-slog.LevelError))
+		buf.WriteString("ERR")
+		delta = level - slog.LevelError
+	}
+	if delta > 0 {
+		buf.WriteByte('+')
+	}
+	if delta != 0 {
+		*buf = strconv.AppendInt(*buf, int64(delta), 10)
 	}
 
 	if !h.opts.NoColor && (color >= 0 || level >= slog.LevelInfo) {
@@ -396,12 +399,22 @@ func (h *handler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
 	}
 }
 
-func appendSource(buf *buffer, src *slog.Source) {
-	dir, file := filepath.Split(src.File)
+// appendSource appends "<dir>/<file>:<line>", where dir is the last element of
+// the directory of path.
+func appendSource(buf *buffer, path string, line int) {
+	dir, file := filepath.Split(path)
+	dir = filepath.Base(dir)
 
-	buf.WriteString(filepath.Join(filepath.Base(dir), file))
+	if filepath.Separator != '/' || dir == "." || dir == "/" || file == "" || file == "." || file == ".." {
+		buf.WriteString(filepath.Join(dir, file))
+	} else {
+		// same as filepath.Join, but without allocating
+		buf.WriteString(dir)
+		buf.WriteByte('/')
+		buf.WriteString(file)
+	}
 	buf.WriteByte(':')
-	*buf = strconv.AppendInt(*buf, int64(src.Line), 10)
+	*buf = strconv.AppendInt(*buf, int64(line), 10)
 }
 
 func (h *handler) resolve(val slog.Value, inheritedColor int16) (resolvedVal slog.Value, color int16) {
@@ -504,7 +517,7 @@ func (h *handler) appendValue(buf *buffer, v slog.Value, quote bool) {
 			}
 			appendString(buf, string(data), quote, !h.opts.NoColor)
 		case *slog.Source:
-			appendSource(buf, cv)
+			appendSource(buf, cv.File, cv.Line)
 		default:
 			if bs, ok := byteSlice(cv); ok {
 				if quote {
