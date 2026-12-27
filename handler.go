@@ -157,7 +157,7 @@ func (o *Options) setDefaults() {
 }
 
 // NewTextHandler creates a [slog.Handler] that writes tinted logs to Writer w,
-// using the default options. If opts is nil, the default options are used.
+// using the given options. If opts is nil, the default options are used.
 func NewTextHandler(w io.Writer, opts *Options) slog.Handler {
 	h := &handler{
 		mu: &sync.Mutex{},
@@ -171,7 +171,7 @@ func NewTextHandler(w io.Writer, opts *Options) slog.Handler {
 }
 
 // NewHandler creates a [slog.Handler] that writes tinted logs to Writer w,
-// using the default options. If opts is nil, the default options are used.
+// using the given options. If opts is nil, the default options are used.
 //
 // Deprecated: Use [NewTextHandler] instead.
 //
