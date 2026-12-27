@@ -89,6 +89,7 @@ Color support on Windows can be added by using e.g., the [go-colorable] package:
 package tint
 
 import (
+	"bytes"
 	"context"
 	"encoding"
 	"fmt"
@@ -600,14 +601,46 @@ func appendString(buf *buffer, s string, quote, color bool) {
 	quote = quote && needsQuoting(s)
 	switch {
 	case color && quote:
-		s = strconv.Quote(s)
-		s = strings.ReplaceAll(s, `\x1b`, string(ansiEsc))
-		buf.WriteString(s)
+		n := len(*buf)
+		*buf = strconv.AppendQuote(*buf, s)
+		*buf = (*buf)[:n+unescapeAnsi((*buf)[n:])]
 	case !color && quote:
 		*buf = strconv.AppendQuote(*buf, s)
 	default:
 		buf.WriteString(s)
 	}
+}
+
+// unescapeAnsi replaces all `\x1b` escape sequences in the quoted string b with
+// the ANSI escape code in place and returns the new length of b. An escaped
+// backslash followed by the text "x1b" (`\\x1b`) is left as is.
+func unescapeAnsi(b []byte) int {
+	const esc = `\x1b`
+	r := bytes.Index(b, []byte(esc))
+	if r < 0 {
+		return len(b)
+	}
+
+	r = bytes.IndexByte(b, '\\')
+	w := r
+	for r < len(b) {
+		switch {
+		case b[r] != '\\':
+			b[w] = b[r]
+			r++
+			w++
+		case bytes.HasPrefix(b[r:], []byte(esc)):
+			b[w] = ansiEsc
+			r += len(esc)
+			w++
+		default:
+			// copy the backslash together with the character it escapes
+			b[w], b[w+1] = b[r], b[r+1]
+			r += 2
+			w += 2
+		}
+	}
+	return w
 }
 
 func cut(s string, f func(r rune) bool) string {
