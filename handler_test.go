@@ -841,6 +841,30 @@ func TestHandler_Consistency(t *testing.T) {
 	}
 }
 
+func TestReplaceAttrBuiltinGroups(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(tint.NewTextHandler(&buf, &tint.Options{
+		NoColor: true,
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			switch a.Key {
+			case slog.TimeKey:
+				return slog.Attr{}
+			case slog.LevelKey:
+				return slog.Group("", "severity", a.Value)
+			case slog.MessageKey:
+				return slog.Group("event", "text", a.Value)
+			}
+			return a
+		},
+	}))
+	logger.WithGroup("request").Info("order placed", "id", 42)
+
+	const want = "severity=INFO event.text=\"order placed\" request.id=42\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestReplaceAttr(t *testing.T) {
 	tests := [][]any{
 		{},
