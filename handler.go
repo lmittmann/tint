@@ -221,8 +221,7 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 			buf.WriteByte(' ')
 		} else {
 			val := r.Time.Round(0) // strip monotonic to match Attr behavior
-			if a := rep(nil /* groups */, slog.Time(slog.TimeKey, val)); a.Key != "" {
-				val, color := h.resolve(a.Value, noColor)
+			if val, color, ok := h.replaceBuiltin(buf, slog.Time(slog.TimeKey, val)); ok {
 				if val.Kind() == slog.KindTime {
 					h.appendTintTime(buf, val.Time(), color)
 				} else {
@@ -237,8 +236,7 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	if rep == nil {
 		h.appendTintLevel(buf, r.Level, noColor)
 		buf.WriteByte(' ')
-	} else if a := rep(nil /* groups */, slog.Any(slog.LevelKey, r.Level)); a.Key != "" {
-		val, color := h.resolve(a.Value, noColor)
+	} else if val, color, ok := h.replaceBuiltin(buf, slog.Any(slog.LevelKey, r.Level)); ok {
 		if val.Kind() == slog.KindAny {
 			if lvlVal, ok := val.Any().(slog.Level); ok {
 				h.appendTintLevel(buf, lvlVal, color)
@@ -265,12 +263,11 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 					buf.WriteString(ansiReset)
 				}
 				buf.WriteByte(' ')
-			} else if a := rep(nil /* groups */, slog.Any(slog.SourceKey, &slog.Source{
+			} else if val, color, ok := h.replaceBuiltin(buf, slog.Any(slog.SourceKey, &slog.Source{
 				Function: f.Function,
 				File:     f.File,
 				Line:     f.Line,
-			})); a.Key != "" {
-				val, color := h.resolve(a.Value, noColor)
+			})); ok {
 				h.appendTintValue(buf, val, false, color, true)
 				buf.WriteByte(' ')
 			}
@@ -281,8 +278,7 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	if rep == nil {
 		buf.WriteString(r.Message)
 		buf.WriteByte(' ')
-	} else if a := rep(nil /* groups */, slog.String(slog.MessageKey, r.Message)); a.Key != "" {
-		val, color := h.resolve(a.Value, noColor)
+	} else if val, color, ok := h.replaceBuiltin(buf, slog.String(slog.MessageKey, r.Message)); ok {
 		h.appendTintValue(buf, val, false, color, false)
 		buf.WriteByte(' ')
 	}
@@ -424,6 +420,19 @@ func (h *handler) resolve(val slog.Value, inheritedColor int16) (resolvedVal slo
 		}
 	}
 	return val.Resolve(), inheritedColor
+}
+
+// replaceBuiltin writes replacement groups at the root and reports whether
+// the caller should format a scalar value.
+func (h *handler) replaceBuiltin(buf *buffer, a slog.Attr) (slog.Value, int16, bool) {
+	a = h.opts.ReplaceAttr(nil, a)
+	val, color := h.resolve(a.Value, noColor)
+	if val.Kind() == slog.KindGroup {
+		a.Value = val
+		h.appendAttr(buf, a, "", nil, color)
+		return val, color, false
+	}
+	return val, color, a.Key != ""
 }
 
 func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, groups []string, color int16) {
