@@ -598,10 +598,23 @@ func appendAnsi(buf *buffer, color uint8, faint bool) {
 func appendString(buf *buffer, s string, quote, color bool) {
 	if quote && !color && strings.IndexByte(s, ansiEsc) >= 0 {
 		// trim ANSI escape sequences
-		var inEscape bool
+		var inEscape, inOSC, prevEsc bool
 		s = cut(s, func(r rune) bool {
+			// OSC sequences such as hyperlinks can contain letters. They
+			// end at BEL or ST (ESC followed by a backslash).
+			if inOSC {
+				if r == '\a' || prevEsc && r == '\\' {
+					inOSC = false
+				}
+				prevEsc = r == ansiEsc
+				return true
+			}
 			if r == ansiEsc {
 				inEscape = true
+			} else if inEscape && r == ']' {
+				inEscape = false
+				inOSC = true
+				return true
 			} else if inEscape && unicode.IsLetter(r) {
 				inEscape = false
 				return true

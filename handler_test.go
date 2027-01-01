@@ -720,6 +720,18 @@ var (
 	}
 )
 
+func TestNoColorHyperlink(t *testing.T) {
+	for _, end := range []string{"\a", "\x1b\\"} {
+		var buf bytes.Buffer
+		logger := slog.New(timeFaker{tint.NewTextHandler(&buf, &tint.Options{NoColor: true})})
+		link := "\x1b]8;;https://example.com" + end + "文档" + "\x1b]8;;" + end
+		logger.Info("test", "link", "see "+link+" now")
+		if got, want := buf.String(), "Nov 10 23:00:00.000 INF test link=\"see 文档 now\"\n"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
 func TestHandler(t *testing.T) {
 	for i, test := range handlerTests {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
